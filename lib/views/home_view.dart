@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:camera/camera.dart';
 import 'package:fluttertoast/fluttertoast.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:audioplayers/audioplayers.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -26,6 +29,12 @@ class _HomeViewState extends State<HomeView> {
   CameraController? _controller;
   final ApiService _apiService = ApiService();
   final FaceMeshService _faceMeshService = FaceMeshService();
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  final FlutterTts _flutterTts = FlutterTts();
+  late final Uint8List _successTone;
+  late final Uint8List _moveCloserTone;
+  late final Uint8List _blinkTone;
+  late final Uint8List _failureTone;
 
   bool isRegistering = false;
   bool isAdmin = false;
@@ -39,8 +48,14 @@ class _HomeViewState extends State<HomeView> {
   double minFaceWidth = 0.22;
   int cameraIndex = 0;
   bool showRecentHistory = true;
+  String instructionAudioMode = 'voice_and_tone';
+  bool promptMoveCloser = true;
+  bool promptBlink = true;
+  double ttsSpeechRate = 0.45;
 
   bool isTooFar = false;
+  DateTime? _lastMoveCloserPrompt;
+  DateTime? _lastBlinkPrompt;
   bool isEngineInitializing = true;
   List<Map<String, dynamic>> _recentVerifications = [];
 
@@ -60,6 +75,7 @@ class _HomeViewState extends State<HomeView> {
   void initState() {
     super.initState();
     _loadSettings();
+    _initializeAudio();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (mounted) setState(() => currentTime = DateTime.now());
     });
@@ -87,7 +103,17 @@ class _HomeViewState extends State<HomeView> {
         minFaceWidth = prefs.getDouble('minFaceWidth') ?? 0.22;
         cameraIndex = prefs.getInt('cameraIndex') ?? 0;
         showRecentHistory = prefs.getBool('showRecentHistory') ?? true;
+        instructionAudioMode =
+            prefs.getString('instructionAudioMode') ?? 'voice_and_tone';
+        promptMoveCloser = prefs.getBool('promptMoveCloser') ?? true;
+        promptBlink = prefs.getBool('promptBlink') ?? true;
+        ttsSpeechRate = prefs.getDouble('ttsSpeechRate') ?? 0.45;
       });
+      try {
+        await _flutterTts.setSpeechRate(ttsSpeechRate);
+      } catch (_) {
+        // Ignore.
+      }
       _initializeCamera();
     }
   }
@@ -163,6 +189,118 @@ class _HomeViewState extends State<HomeView> {
     }
   }
 
+  Future<void> _initializeAudio() async {
+    _successTone = _generateTone(880, 0.18, harmonics: [1320], volume: 0.7);
+    _moveCloserTone = _generateTone(560, 0.12, harmonics: [640], volume: 0.55);
+    _blinkTone = _generateTone(
+      1100,
+      0.14,
+      harmonics: [1320, 1540],
+      volume: 0.6,
+    );
+    _failureTone = _generateTone(280, 0.18, harmonics: [240], volume: 0.6);
+    try {
+      await _audioPlayer.setReleaseMode(ReleaseMode.stop);
+      await _flutterTts.setLanguage('en-US');
+      await _flutterTts.setSpeechRate(0.45);
+      await _flutterTts.setPitch(1.0);
+      await _flutterTts.setVolume(1.0);
+    } catch (_) {
+      // Ignore audio initialization failures and keep app functional.
+    }
+  }
+
+  Future<void> _playTone(Uint8List toneBytes, {double volume = 0.85}) async {
+    if (instructionAudioMode == 'off') return;
+    try {
+      await _audioPlayer.play(BytesSource(toneBytes), volume: volume);
+    } catch (_) {
+      SystemSound.play(SystemSoundType.alert);
+    }
+  }
+
+  Future<void> _emitInstruction(String text, Uint8List toneBytes) async {
+    if (instructionAudioMode == 'off') return;
+    await _playTone(toneBytes, volume: 0.7);
+    if (instructionAudioMode == 'voice_and_tone') {
+      await _speak(text);
+    }
+  }
+
+  Future<void> _speak(String text) async {
+    if (instructionAudioMode == 'tone_only') return;
+    try {
+      await _flutterTts.speak(text);
+    } catch (_) {
+      // Ignore TTS errors.
+    }
+  }
+
+  Uint8List _generateTone(
+    double frequency,
+    double durationSeconds, {
+    List<double> harmonics = const [],
+    double volume = 0.6,
+  }) {
+    const int sampleRate = 22050;
+    final int sampleCount = (sampleRate * durationSeconds).round();
+    final int dataBytes = sampleCount * 2;
+    final Uint8List bytes = Uint8List(44 + dataBytes);
+    final ByteData view = ByteData.sublistView(bytes);
+
+    void writeString(int offset, String value) {
+      for (int i = 0; i < value.length; i++) {
+        view.setUint8(offset + i, value.codeUnitAt(i));
+      }
+    }
+
+    writeString(0, 'RIFF');
+    view.setUint32(4, 36 + dataBytes, Endian.little);
+    writeString(8, 'WAVE');
+    writeString(12, 'fmt ');
+    view.setUint32(16, 16, Endian.little);
+    view.setUint16(20, 1, Endian.little);
+    view.setUint16(22, 1, Endian.little);
+    view.setUint32(24, sampleRate, Endian.little);
+    view.setUint32(28, sampleRate * 2, Endian.little);
+    view.setUint16(32, 2, Endian.little);
+    view.setUint16(34, 16, Endian.little);
+    writeString(36, 'data');
+    view.setUint32(40, dataBytes, Endian.little);
+
+    for (int i = 0; i < sampleCount; i++) {
+      final double t = i / sampleRate;
+      double value = sin(2 * pi * frequency * t) * volume;
+      for (final harmonic in harmonics) {
+        value += sin(2 * pi * harmonic * t) * (volume / 2);
+      }
+      value = value.clamp(-1.0, 1.0);
+      view.setInt16(44 + i * 2, (value * 32767).toInt(), Endian.little);
+    }
+
+    return bytes;
+  }
+
+  void _maybePromptMoveCloser() {
+    if (!promptMoveCloser) return;
+    final now = DateTime.now();
+    if (_lastMoveCloserPrompt == null ||
+        now.difference(_lastMoveCloserPrompt!) > const Duration(seconds: 5)) {
+      _lastMoveCloserPrompt = now;
+      _emitInstruction('Please move closer to the camera.', _moveCloserTone);
+    }
+  }
+
+  void _maybePromptBlink() {
+    if (!promptBlink) return;
+    final now = DateTime.now();
+    if (_lastBlinkPrompt == null ||
+        now.difference(_lastBlinkPrompt!) > const Duration(seconds: 5)) {
+      _lastBlinkPrompt = now;
+      _emitInstruction('Please blink for liveness check.', _blinkTone);
+    }
+  }
+
   void _handleDetection(List<Landmark> landmarks) {
     if (landmarks.isEmpty) {
       _resetScannerState();
@@ -183,6 +321,7 @@ class _HomeViewState extends State<HomeView> {
       // Pause any active timers if user moved away
       _timer?.cancel();
       countdown = null;
+      _maybePromptMoveCloser();
       return;
     }
 
@@ -205,13 +344,16 @@ class _HomeViewState extends State<HomeView> {
   }
 
   void _handleBlinkMode() {
-    if (!blinkDetected && !awaitingBlink) {
-      if (mounted) {
-        setState(() {
-          awaitingBlink = true;
-          blinkDetected = false;
-        });
+    if (!blinkDetected) {
+      if (!awaitingBlink) {
+        if (mounted) {
+          setState(() {
+            awaitingBlink = true;
+            blinkDetected = false;
+          });
+        }
       }
+      _maybePromptBlink();
     } else if (blinkDetected) {
       _processIdentification();
     }
@@ -263,6 +405,8 @@ class _HomeViewState extends State<HomeView> {
       final response = await _apiService.login(bytes);
 
       if (response['match_status'] == true) {
+        await _playTone(_successTone, volume: 0.85);
+        _speak('Verification successful. Thank you, ${response['user']}.');
         if (mounted) {
           setState(() {
             loginData = {
@@ -293,6 +437,8 @@ class _HomeViewState extends State<HomeView> {
         });
       } else {
         Fluttertoast.showToast(msg: response['error'] ?? "Face Not Recognized");
+        await _playTone(_failureTone, volume: 0.8);
+        _speak('Verification failed. Please try again.');
         if (mounted) {
           setState(() {
             isProcessing = false;
@@ -886,6 +1032,70 @@ class _HomeViewState extends State<HomeView> {
                   },
                 ),
                 const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  value: instructionAudioMode,
+                  decoration: const InputDecoration(
+                    labelText: "Instruction Audio Mode",
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'voice_and_tone',
+                      child: Text('Voice + Tone'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'tone_only',
+                      child: Text('Tone Only'),
+                    ),
+                    DropdownMenuItem(value: 'off', child: Text('Off')),
+                  ],
+                  onChanged: (val) {
+                    if (val == null) return;
+                    setState(() => instructionAudioMode = val);
+                    setLocalState(() {});
+                    _updateSetting('instructionAudioMode', val);
+                  },
+                ),
+                const SizedBox(height: 16),
+                Text("TTS Speech Rate: ${ttsSpeechRate.toStringAsFixed(2)}x"),
+                Slider(
+                  value: ttsSpeechRate,
+                  min: 0.25,
+                  max: 1.0,
+                  divisions: 15,
+                  label: '${ttsSpeechRate.toStringAsFixed(2)}x',
+                  onChanged: (val) {
+                    setState(() => ttsSpeechRate = val);
+                    setLocalState(() {});
+                    _updateSetting('ttsSpeechRate', val);
+                    _flutterTts.setSpeechRate(val);
+                  },
+                ),
+                const SizedBox(height: 16),
+                SwitchListTile(
+                  title: const Text("Move Closer Prompt"),
+                  subtitle: const Text(
+                    "Play a move-closer instruction when user is too far.",
+                  ),
+                  value: promptMoveCloser,
+                  onChanged: (val) {
+                    setState(() => promptMoveCloser = val);
+                    setLocalState(() {});
+                    _updateSetting('promptMoveCloser', val);
+                  },
+                ),
+                SwitchListTile(
+                  title: const Text("Blink Prompt"),
+                  subtitle: const Text(
+                    "Play a blink instruction when liveness detection requires it.",
+                  ),
+                  value: promptBlink,
+                  onChanged: (val) {
+                    setState(() => promptBlink = val);
+                    setLocalState(() {});
+                    _updateSetting('promptBlink', val);
+                  },
+                ),
+                const SizedBox(height: 16),
                 // Live Calibration Display
                 if (currentBox != null)
                   Container(
@@ -1067,6 +1277,8 @@ class _HomeViewState extends State<HomeView> {
     _controller?.dispose();
     _timer?.cancel();
     _clockTimer?.cancel();
+    _audioPlayer.dispose();
+    _flutterTts.stop();
     super.dispose();
   }
 }
