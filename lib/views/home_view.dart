@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
@@ -255,7 +256,7 @@ class _HomeViewState extends State<HomeView> {
     try {
       // Small delay to ensure eyes are open after a blink
       await Future.delayed(const Duration(milliseconds: 300));
-      
+
       final XFile image = await _controller!.takePicture();
       final Uint8List bytes = await image.readAsBytes();
 
@@ -344,39 +345,110 @@ class _HomeViewState extends State<HomeView> {
                         double scannerSize = isMobile
                             ? constraints.maxWidth * 0.95
                             : (constraints.maxHeight > constraints.maxWidth
-                                ? constraints.maxWidth * 0.9
-                                : constraints.maxHeight * 0.85);
+                                  ? constraints.maxWidth * 0.9
+                                  : constraints.maxHeight * 0.85);
+
+                        final bool showFooterSidebar =
+                            isMobile && showRecentHistory;
+                        final double sidebarWidth = showFooterSidebar
+                            ? scannerSize
+                            : min(420, max(320, constraints.maxWidth * 0.32));
+
+                        if (showFooterSidebar) {
+                          return SingleChildScrollView(
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                _buildScannerContainer(
+                                  isMobile,
+                                  constraints,
+                                  scannerSize,
+                                ),
+                                const SizedBox(height: 24),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: sidebarWidth,
+                                  ),
+                                  child: Container(
+                                    width: sidebarWidth,
+                                    decoration: BoxDecoration(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.surface.withOpacity(0.7),
+                                      borderRadius: BorderRadius.circular(32),
+                                      border: Border.all(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .outlineVariant
+                                            .withOpacity(0.5),
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withOpacity(0.05),
+                                          blurRadius: 20,
+                                          offset: const Offset(0, 10),
+                                        ),
+                                      ],
+                                    ),
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(32),
+                                      child: _buildRecentSidebar(constraints),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
 
                         return Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             // Main Scanner
-                            _buildScannerContainer(isMobile, constraints, scannerSize),
-                            
+                            _buildScannerContainer(
+                              isMobile,
+                              constraints,
+                              scannerSize,
+                            ),
+
                             // Sidebar (Desktop Only)
                             if (!isMobile && showRecentHistory) ...[
-                              const SizedBox(width: 48),
-                              Container(
-                                width: 400,
-                                height: scannerSize,
-                                decoration: BoxDecoration(
-                                  color: Theme.of(context).colorScheme.surface.withOpacity(0.7),
-                                  borderRadius: BorderRadius.circular(32),
-                                  border: Border.all(
-                                    color: Theme.of(context).colorScheme.outlineVariant.withOpacity(0.5),
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withOpacity(0.05),
-                                      blurRadius: 20,
-                                      offset: const Offset(0, 10),
-                                    ),
-                                  ],
+                              const SizedBox(width: 32),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minWidth: 320,
+                                  maxWidth: sidebarWidth,
+                                  maxHeight: scannerSize,
                                 ),
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(32),
-                                  child: _buildRecentSidebar(constraints),
+                                child: Container(
+                                  width: sidebarWidth,
+                                  height: scannerSize,
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.surface.withOpacity(0.7),
+                                    borderRadius: BorderRadius.circular(32),
+                                    border: Border.all(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .outlineVariant
+                                          .withOpacity(0.5),
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withOpacity(0.05),
+                                        blurRadius: 20,
+                                        offset: const Offset(0, 10),
+                                      ),
+                                    ],
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(32),
+                                    child: _buildRecentSidebar(constraints),
+                                  ),
                                 ),
                               ),
                             ],
@@ -446,30 +518,32 @@ class _HomeViewState extends State<HomeView> {
                 Text(
                   timeStr,
                   style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                        fontSize: isMobile ? 64 : 100,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -2,
-                        color: Theme.of(context).colorScheme.primary,
-                        fontFeatures: [const FontFeature.tabularFigures()],
-                      ),
+                    fontSize: isMobile ? 64 : 100,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -2,
+                    color: Theme.of(context).colorScheme.primary,
+                    fontFeatures: [const FontFeature.tabularFigures()],
+                  ),
                 ),
                 Text(
                   secondsStr,
                   style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                        fontSize: isMobile ? 24 : 36,
-                        fontWeight: FontWeight.w300,
-                        color: Theme.of(context).colorScheme.primary.withOpacity(0.5),
-                        fontFeatures: [const FontFeature.tabularFigures()],
-                      ),
+                    fontSize: isMobile ? 24 : 36,
+                    fontWeight: FontWeight.w300,
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.primary.withOpacity(0.5),
+                    fontFeatures: [const FontFeature.tabularFigures()],
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Text(
                   amPmStr,
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontSize: isMobile ? 20 : 32,
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.secondary,
-                      ),
+                    fontSize: isMobile ? 20 : 32,
+                    fontWeight: FontWeight.bold,
+                    color: Theme.of(context).colorScheme.secondary,
+                  ),
                 ),
               ],
             ),
@@ -483,11 +557,11 @@ class _HomeViewState extends State<HomeView> {
               child: Text(
                 dateStr.toUpperCase(),
                 style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      fontSize: isMobile ? 13 : 18,
-                      letterSpacing: 3,
-                      fontWeight: FontWeight.bold,
-                      color: Theme.of(context).colorScheme.primary.withOpacity(0.7),
-                    ),
+                  fontSize: isMobile ? 13 : 18,
+                  letterSpacing: 3,
+                  fontWeight: FontWeight.bold,
+                  color: Theme.of(context).colorScheme.primary.withOpacity(0.7),
+                ),
               ),
             ),
           ],
@@ -501,7 +575,6 @@ class _HomeViewState extends State<HomeView> {
     BoxConstraints constraints,
     double size,
   ) {
-
     return Card(
       child: Container(
         width: size,
@@ -562,9 +635,9 @@ class _HomeViewState extends State<HomeView> {
                       Text(
                         "Initializing AI Engine...",
                         style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
+                          fontWeight: FontWeight.bold,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -802,7 +875,9 @@ class _HomeViewState extends State<HomeView> {
                 const Divider(),
                 SwitchListTile(
                   title: const Text("Show Activity Sidebar"),
-                  subtitle: const Text("Display last 5 check-ins on large screens"),
+                  subtitle: const Text(
+                    "Display last 5 check-ins on large screens",
+                  ),
                   value: showRecentHistory,
                   onChanged: (val) {
                     setState(() => showRecentHistory = val);
@@ -868,9 +943,19 @@ class _HomeViewState extends State<HomeView> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.history, size: 48, color: Theme.of(context).colorScheme.primary.withOpacity(0.2)),
+            Icon(
+              Icons.history,
+              size: 48,
+              color: Theme.of(context).colorScheme.primary.withOpacity(0.2),
+            ),
             const SizedBox(height: 16),
-            const Text("No recent activity", style: TextStyle(color: Colors.black26, fontWeight: FontWeight.bold)),
+            const Text(
+              "No recent activity",
+              style: TextStyle(
+                color: Colors.black26,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ],
         ),
       );
@@ -883,15 +968,19 @@ class _HomeViewState extends State<HomeView> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(
             children: [
-              Icon(Icons.flash_on, size: 16, color: Theme.of(context).colorScheme.primary),
+              Icon(
+                Icons.flash_on,
+                size: 16,
+                color: Theme.of(context).colorScheme.primary,
+              ),
               const SizedBox(width: 8),
               Text(
                 "RECENT ACTIVITY",
                 style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      letterSpacing: 1.5,
-                      fontWeight: FontWeight.bold,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
+                  letterSpacing: 1.5,
+                  fontWeight: FontWeight.bold,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
               ),
             ],
           ),
@@ -905,10 +994,16 @@ class _HomeViewState extends State<HomeView> {
               final item = _recentVerifications[index];
               return Card(
                 elevation: 0,
-                color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                color: Theme.of(
+                  context,
+                ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(20),
-                  side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant.withOpacity(0.5)),
+                  side: BorderSide(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.outlineVariant.withOpacity(0.5),
+                  ),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(12.0),
@@ -919,7 +1014,10 @@ class _HomeViewState extends State<HomeView> {
                         height: 44,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          border: Border.all(color: Theme.of(context).colorScheme.primary, width: 2),
+                          border: Border.all(
+                            color: Theme.of(context).colorScheme.primary,
+                            width: 2,
+                          ),
                           image: DecorationImage(
                             image: MemoryImage(item['image']),
                             fit: BoxFit.cover,
@@ -933,18 +1031,26 @@ class _HomeViewState extends State<HomeView> {
                           children: [
                             Text(
                               item['name'],
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
                             Text(
                               item['time'],
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.black45),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: Colors.black45),
                             ),
                           ],
                         ),
                       ),
-                      const Icon(Icons.check_circle, size: 16, color: Colors.green),
+                      const Icon(
+                        Icons.check_circle,
+                        size: 16,
+                        color: Colors.green,
+                      ),
                     ],
                   ),
                 ),
