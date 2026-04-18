@@ -41,6 +41,12 @@ class _HomeViewState extends State<HomeView> {
   bool isProcessing = false;
   bool isCameraPaused = false;
   Map<String, dynamic>? loginData;
+  String identityTitle = 'Verification Successful';
+  String identityStatus = 'IDENTITY VERIFIED';
+  String identityMessage = 'You may proceed now. Closing automatically...';
+  IconData identityIcon = Icons.check;
+  Color identityAccentColor = Colors.green;
+  List<Map<String, dynamic>> identityHistory = [];
   String livenessMode = 'blink';
 
   // Persistent Settings
@@ -414,6 +420,19 @@ class _HomeViewState extends State<HomeView> {
               'imageBytes': bytes,
               'timestamp': DateTime.now(),
             };
+            identityTitle =
+                response['log_type_display'] ?? 'Verification Successful';
+            identityStatus = 'IDENTITY VERIFIED';
+            identityMessage =
+                response['message'] ??
+                'Verification successful. Thank you, ${response['user']}.';
+            identityIcon = Icons.check_circle;
+            identityAccentColor = Colors.green;
+            identityHistory =
+                (response['history'] as List<dynamic>?)
+                    ?.map((item) => Map<String, dynamic>.from(item as Map))
+                    .toList() ??
+                [];
             // Add to session history
             _recentVerifications.insert(0, {
               'name': response['user'],
@@ -423,6 +442,45 @@ class _HomeViewState extends State<HomeView> {
             if (_recentVerifications.length > 5) {
               _recentVerifications.removeLast();
             }
+          });
+        }
+
+        Future.delayed(Duration(seconds: popupDuration), () {
+          if (mounted) {
+            setState(() {
+              loginData = null;
+              isProcessing = false;
+              blinkDetected = false;
+            });
+          }
+        });
+      } else if (response.containsKey('match_status')) {
+        await _playTone(_failureTone, volume: 0.8);
+        if (mounted) {
+          setState(() {
+            loginData = {
+              'username': response['user'] ?? 'Unknown',
+              'imageBytes': bytes,
+              'timestamp': DateTime.now(),
+            };
+            identityTitle =
+                response['log_type_display'] ??
+                response['error'] ??
+                'Verification Warning';
+            identityStatus = response['match_status'] == false
+                ? 'ATTENTION REQUIRED'
+                : 'WARNING';
+            identityMessage =
+                response['message'] ??
+                response['error'] ??
+                'There is a warning for this verification attempt.';
+            identityIcon = Icons.warning_amber_rounded;
+            identityAccentColor = Colors.orange;
+            identityHistory =
+                (response['history'] as List<dynamic>?)
+                    ?.map((item) => Map<String, dynamic>.from(item as Map))
+                    .toList() ??
+                [];
           });
         }
 
@@ -457,6 +515,13 @@ class _HomeViewState extends State<HomeView> {
     }
   }
 
+  static const List<Map<String, String>> attendanceWindows = [
+    {'label': 'Morning In', 'time': '00:00 - 12:00'},
+    {'label': 'Morning Out', 'time': '11:00 - 13:00'},
+    {'label': 'Afternoon In', 'time': '12:00 - 15:00'},
+    {'label': 'Afternoon Out', 'time': '15:00 - 23:59'},
+  ];
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -488,17 +553,28 @@ class _HomeViewState extends State<HomeView> {
                     child: Builder(
                       builder: (context) {
                         // Calculate scanner size here for alignment
-                        double scannerSize = isMobile
+                        final bool showFooterSidebar =
+                            isMobile && showRecentHistory;
+                        final double sidebarWidth = showFooterSidebar
+                            ? constraints.maxWidth * 0.95
+                            : min(420, max(320, constraints.maxWidth * 0.32));
+                        final double maxScannerSpace = isMobile
+                            ? constraints.maxWidth * 0.95
+                            : max(
+                                320,
+                                constraints.maxWidth - sidebarWidth - 64,
+                              );
+
+                        final double naturalScannerSize = isMobile
                             ? constraints.maxWidth * 0.95
                             : (constraints.maxHeight > constraints.maxWidth
                                   ? constraints.maxWidth * 0.9
                                   : constraints.maxHeight * 0.85);
 
-                        final bool showFooterSidebar =
-                            isMobile && showRecentHistory;
-                        final double sidebarWidth = showFooterSidebar
-                            ? scannerSize
-                            : min(420, max(320, constraints.maxWidth * 0.32));
+                        final double scannerSize = min(
+                          naturalScannerSize,
+                          maxScannerSpace,
+                        );
 
                         if (showFooterSidebar) {
                           return SingleChildScrollView(
@@ -616,6 +692,12 @@ class _HomeViewState extends State<HomeView> {
                       username: loginData!['username'],
                       imageBytes: loginData!['imageBytes'],
                       timestamp: loginData!['timestamp'],
+                      title: identityTitle,
+                      statusLabel: identityStatus,
+                      message: identityMessage,
+                      icon: identityIcon,
+                      iconColor: identityAccentColor,
+                      history: identityHistory,
                     ),
                   ),
                 ),
@@ -654,60 +736,83 @@ class _HomeViewState extends State<HomeView> {
             ),
           ),
         ),
-        child: Column(
+        child: Stack(
+          clipBehavior: Clip.none,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(
-                  timeStr,
-                  style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                    fontSize: isMobile ? 64 : 100,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -2,
-                    color: Theme.of(context).colorScheme.primary,
-                    fontFeatures: [const FontFeature.tabularFigures()],
+            Align(
+              alignment: Alignment.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        timeStr,
+                        style: Theme.of(context).textTheme.displayLarge
+                            ?.copyWith(
+                              fontSize: isMobile ? 64 : 100,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -2,
+                              color: Theme.of(context).colorScheme.primary,
+                              fontFeatures: [
+                                const FontFeature.tabularFigures(),
+                              ],
+                            ),
+                      ),
+                      Text(
+                        secondsStr,
+                        style: Theme.of(context).textTheme.displaySmall
+                            ?.copyWith(
+                              fontSize: isMobile ? 24 : 36,
+                              fontWeight: FontWeight.w300,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.primary.withOpacity(0.5),
+                              fontFeatures: [
+                                const FontFeature.tabularFigures(),
+                              ],
+                            ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        amPmStr,
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(
+                              fontSize: isMobile ? 20 : 32,
+                              fontWeight: FontWeight.bold,
+                              color: Theme.of(context).colorScheme.secondary,
+                            ),
+                      ),
+                    ],
                   ),
-                ),
-                Text(
-                  secondsStr,
-                  style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                    fontSize: isMobile ? 24 : 36,
-                    fontWeight: FontWeight.w300,
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.primary.withOpacity(0.5),
-                    fontFeatures: [const FontFeature.tabularFigures()],
+                  const SizedBox(height: 4),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.primary.withOpacity(0.05),
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Text(
+                      dateStr.toUpperCase(),
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        fontSize: isMobile ? 13 : 18,
+                        letterSpacing: 3,
+                        fontWeight: FontWeight.bold,
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.primary.withOpacity(0.7),
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  amPmStr,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    fontSize: isMobile ? 20 : 32,
-                    fontWeight: FontWeight.bold,
-                    color: Theme.of(context).colorScheme.secondary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primary.withOpacity(0.05),
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Text(
-                dateStr.toUpperCase(),
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  fontSize: isMobile ? 13 : 18,
-                  letterSpacing: 3,
-                  fontWeight: FontWeight.bold,
-                  color: Theme.of(context).colorScheme.primary.withOpacity(0.7),
-                ),
+                ],
               ),
             ),
           ],
@@ -1171,104 +1276,183 @@ class _HomeViewState extends State<HomeView> {
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            children: [
-              Icon(
-                Icons.flash_on,
-                size: 16,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                "RECENT ACTIVITY",
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  letterSpacing: 1.5,
-                  fontWeight: FontWeight.bold,
-                  color: Theme.of(context).colorScheme.primary,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final bool boundedHeight = constraints.maxHeight.isFinite;
+        final recentList = ListView.separated(
+          shrinkWrap: !boundedHeight,
+          physics: boundedHeight ? null : const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          itemCount: _recentVerifications.length,
+          separatorBuilder: (context, index) => const SizedBox(height: 12),
+          itemBuilder: (context, index) {
+            final item = _recentVerifications[index];
+            return Card(
+              elevation: 0,
+              color: Theme.of(
+                context,
+              ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: BorderSide(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.outlineVariant.withOpacity(0.5),
                 ),
               ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: _recentVerifications.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 12),
-            itemBuilder: (context, index) {
-              final item = _recentVerifications[index];
-              return Card(
-                elevation: 0,
-                color: Theme.of(
-                  context,
-                ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  side: BorderSide(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.outlineVariant.withOpacity(0.5),
-                  ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(12.0),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Theme.of(context).colorScheme.primary,
-                            width: 2,
-                          ),
-                          image: DecorationImage(
-                            image: MemoryImage(item['image']),
-                            fit: BoxFit.cover,
-                          ),
+              child: Padding(
+                padding: const EdgeInsets.all(12.0),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Theme.of(context).colorScheme.primary,
+                          width: 2,
+                        ),
+                        image: DecorationImage(
+                          image: MemoryImage(item['image']),
+                          fit: BoxFit.cover,
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item['name'],
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item['name'],
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            item['time'],
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: Colors.black45),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(
+                      Icons.check_circle,
+                      size: 16,
+                      color: Colors.green,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.flash_on,
+                    size: 16,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    "RECENT ACTIVITY",
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      letterSpacing: 1.5,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (boundedHeight) Expanded(child: recentList) else recentList,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Attendance Windows',
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      letterSpacing: 1.2,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ...attendanceWindows.map((window) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            margin: const EdgeInsets.only(top: 6, right: 10),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).colorScheme.primary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          Expanded(
+                            child: RichText(
+                              text: TextSpan(
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurface,
+                                      height: 1.4,
+                                    ),
+                                children: [
+                                  TextSpan(
+                                    text: '${window['label']} ',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurface,
+                                        ),
+                                  ),
+                                  TextSpan(
+                                    text: window['time'],
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                             ),
-                            Text(
-                              item['time'],
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: Colors.black45),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      const Icon(
-                        Icons.check_circle,
-                        size: 16,
-                        color: Colors.green,
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
+                    );
+                  }).toList(),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 

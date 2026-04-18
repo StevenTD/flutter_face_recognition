@@ -6,12 +6,31 @@ class IdentityCard extends StatelessWidget {
   final String username;
   final Uint8List? imageBytes;
   final DateTime timestamp;
+  final String title;
+  final String statusLabel;
+  final String message;
+  final IconData icon;
+  final Color iconColor;
+  final List<Map<String, dynamic>> history;
+
+  static const List<Map<String, String>> _attendanceWindowLabels = [
+    {'log_type': 'MI', 'label': 'Morning In'},
+    {'log_type': 'MO', 'label': 'Morning Out'},
+    {'log_type': 'AI', 'label': 'Afternoon In'},
+    {'log_type': 'AO', 'label': 'Afternoon Out'},
+  ];
 
   const IdentityCard({
     super.key,
     required this.username,
     this.imageBytes,
     required this.timestamp,
+    this.title = 'Verification Successful',
+    this.statusLabel = 'IDENTITY VERIFIED',
+    this.message = 'You may proceed now. Closing automatically...',
+    this.icon = Icons.check,
+    this.iconColor = Colors.green,
+    this.history = const [],
   });
 
   @override
@@ -53,25 +72,21 @@ class IdentityCard extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.all(20),
                           decoration: BoxDecoration(
-                            color: colorScheme.primary,
+                            color: iconColor,
                             shape: BoxShape.circle,
                             boxShadow: [
                               BoxShadow(
-                                color: colorScheme.primary.withOpacity(0.4),
+                                color: iconColor.withOpacity(0.4),
                                 blurRadius: 30,
                                 spreadRadius: 5,
                               ),
                             ],
                           ),
-                          child: const Icon(
-                            Icons.check,
-                            color: Colors.white,
-                            size: 60,
-                          ),
+                          child: Icon(icon, color: Colors.white, size: 60),
                         ),
                         const SizedBox(height: 20),
                         Text(
-                          "Verification Successful",
+                          title,
                           textAlign: TextAlign.center,
                           style: textTheme.headlineMedium?.copyWith(
                             fontWeight: FontWeight.bold,
@@ -84,7 +99,7 @@ class IdentityCard extends StatelessWidget {
 
                   // User Content
                   Padding(
-                    padding: const EdgeInsets.all(32.0),
+                    padding: const EdgeInsets.all(10.0),
                     child: LayoutBuilder(
                       builder: (context, constraints) {
                         bool isVertical = constraints.maxWidth < 450;
@@ -110,6 +125,9 @@ class IdentityCard extends StatelessWidget {
                               : null,
                         );
 
+                        final locationLabel = 'MAIN ENTRANCE KIOSK';
+                        final departmentLabel = 'ENVIRONMENTAL SCIENCE';
+
                         Widget userDetails = Column(
                           crossAxisAlignment: isVertical
                               ? CrossAxisAlignment.center
@@ -128,12 +146,35 @@ class IdentityCard extends StatelessWidget {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              "IDENTITY VERIFIED",
+                              statusLabel,
+                              textAlign: isVertical
+                                  ? TextAlign.center
+                                  : TextAlign.start,
                               style: textTheme.labelLarge?.copyWith(
                                 color: colorScheme.primary,
                                 letterSpacing: 2,
                                 fontWeight: FontWeight.bold,
                               ),
+                            ),
+                            const SizedBox(height: 16),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 8,
+                              alignment: isVertical
+                                  ? WrapAlignment.center
+                                  : WrapAlignment.start,
+                              children: [
+                                _buildCompactInfoChip(
+                                  context,
+                                  Icons.location_on,
+                                  locationLabel,
+                                ),
+                                _buildCompactInfoChip(
+                                  context,
+                                  Icons.apartment,
+                                  departmentLabel,
+                                ),
+                              ],
                             ),
                           ],
                         );
@@ -154,25 +195,17 @@ class IdentityCard extends StatelessWidget {
                                 ],
                               ),
                             ],
-                            const SizedBox(height: 32),
+                            const SizedBox(height: 20),
                             _buildInfoRow(
                               context,
                               "RECORDED TIME",
                               DateFormat('hh:mm:ss a').format(timestamp),
                               isLarge: true,
                             ),
-                            const SizedBox(height: 12),
-                            _buildInfoRow(
-                              context,
-                              "LOCATION",
-                              "MAIN ENTRANCE KIOSK",
-                            ),
-                            const SizedBox(height: 8),
-                            _buildInfoRow(
-                              context,
-                              "DEPARTMENT",
-                              "ENVIRONMENTAL SCIENCE",
-                            ),
+                            if (history.isNotEmpty) ...[
+                              const SizedBox(height: 24),
+                              _buildHistorySection(context),
+                            ],
                           ],
                         );
                       },
@@ -183,7 +216,7 @@ class IdentityCard extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 24),
                     child: Text(
-                      "You may proceed now. Closing automatically...",
+                      message,
                       textAlign: TextAlign.center,
                       style: textTheme.bodyMedium?.copyWith(
                         color: colorScheme.onSurfaceVariant,
@@ -238,6 +271,121 @@ class IdentityCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildCompactInfoChip(
+    BuildContext context,
+    IconData icon,
+    String text,
+  ) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceVariant,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: colorScheme.primary),
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 180),
+            child: Text(
+              text,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHistorySection(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Attendance History',
+          style: textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: colorScheme.onSurface,
+          ),
+        ),
+        const SizedBox(height: 8),
+        GridView.count(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisCount: 2,
+          crossAxisSpacing: 6,
+          mainAxisSpacing: 6,
+          childAspectRatio: 2.5,
+          children: _attendanceWindowLabels.map((window) {
+            Map<String, dynamic>? entry;
+            for (int i = history.length - 1; i >= 0; i--) {
+              final item = history[i];
+              final logType = item['log_type']?.toString();
+              final logDisplay = item['log_display']?.toString();
+              if (logType == window['log_type'] ||
+                  logDisplay == window['label']) {
+                entry = item;
+                break;
+              }
+            }
+
+            final value = entry?['time']?.toString() ?? '-';
+            final action = entry?['action']?.toString() ?? '';
+
+            return Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: colorScheme.surfaceVariant,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    window['label']!,
+                    style: textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                  Text(
+                    value,
+                    style: textTheme.bodyLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                  Text(
+                    action.isNotEmpty ? action.toUpperCase() : '-',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                      fontWeight: action.isNotEmpty
+                          ? FontWeight.bold
+                          : FontWeight.normal,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }).toList(),
+        ),
+      ],
     );
   }
 }
