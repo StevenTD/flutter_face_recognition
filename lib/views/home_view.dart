@@ -412,20 +412,24 @@ class _HomeViewState extends State<HomeView> {
 
       if (response['match_status'] == true) {
         await _playTone(_successTone, volume: 0.85);
-        _speak('Verification successful. Thank you, ${response['user']}.');
+        _speak('Verification successful. Thank you, ${response['employee_name'] ?? response['user']}.');
         if (mounted) {
           setState(() {
             loginData = {
               'username': response['user'],
               'imageBytes': bytes,
               'timestamp': DateTime.now(),
+              'fullname': response['employee_name'],
+              'department': response['department'],
+              'designation': response['designation'],
+              'office': response['office'],
             };
             identityTitle =
                 response['log_type_display'] ?? 'Verification Successful';
             identityStatus = 'IDENTITY VERIFIED';
             identityMessage =
                 response['message'] ??
-                'Verification successful. Thank you, ${response['user']}.';
+                'Verification successful. Thank you, ${response['employee_name'] ?? response['user']}.';
             identityIcon = Icons.check_circle;
             identityAccentColor = Colors.green;
             identityHistory =
@@ -435,7 +439,7 @@ class _HomeViewState extends State<HomeView> {
                 [];
             // Add to session history
             _recentVerifications.insert(0, {
-              'name': response['user'],
+              'name': response['employee_name'] ?? response['user'],
               'image': bytes,
               'time': DateFormat('hh:mm a').format(DateTime.now()),
             });
@@ -462,6 +466,10 @@ class _HomeViewState extends State<HomeView> {
               'username': response['user'] ?? 'Unknown',
               'imageBytes': bytes,
               'timestamp': DateTime.now(),
+              'fullname': response['employee_name'],
+              'department': response['department'],
+              'designation': response['designation'],
+              'office': response['office'],
             };
             identityTitle =
                 response['log_type_display'] ??
@@ -690,6 +698,7 @@ class _HomeViewState extends State<HomeView> {
                     color: Colors.black87,
                     child: IdentityCard(
                       username: loginData!['username'],
+                      fullname: loginData!['fullname'],
                       imageBytes: loginData!['imageBytes'],
                       timestamp: loginData!['timestamp'],
                       title: identityTitle,
@@ -698,6 +707,9 @@ class _HomeViewState extends State<HomeView> {
                       icon: identityIcon,
                       iconColor: identityAccentColor,
                       history: identityHistory,
+                      department: loginData!['department'],
+                      designation: loginData!['designation'],
+                      office: loginData!['office'],
                     ),
                   ),
                 ),

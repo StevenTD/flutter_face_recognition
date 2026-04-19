@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 class IdentityCard extends StatelessWidget {
-  final String username;
+  final String username; // Employee ID
+  final String? fullname;
   final Uint8List? imageBytes;
   final DateTime timestamp;
   final String title;
@@ -12,6 +13,9 @@ class IdentityCard extends StatelessWidget {
   final IconData icon;
   final Color iconColor;
   final List<Map<String, dynamic>> history;
+  final String? department;
+  final String? designation;
+  final String? office;
 
   static const List<Map<String, String>> _attendanceWindowLabels = [
     {'log_type': 'MI', 'label': 'Morning In'},
@@ -23,6 +27,7 @@ class IdentityCard extends StatelessWidget {
   const IdentityCard({
     super.key,
     required this.username,
+    this.fullname,
     this.imageBytes,
     required this.timestamp,
     this.title = 'Verification Successful',
@@ -31,6 +36,9 @@ class IdentityCard extends StatelessWidget {
     this.icon = Icons.check,
     this.iconColor = Colors.green,
     this.history = const [],
+    this.department,
+    this.designation,
+    this.office,
   });
 
   @override
@@ -125,8 +133,8 @@ class IdentityCard extends StatelessWidget {
                               : null,
                         );
 
-                        final locationLabel = 'MAIN ENTRANCE KIOSK';
-                        final departmentLabel = 'ENVIRONMENTAL SCIENCE';
+                        final locationLabel = office ?? 'MAIN ENTRANCE KIOSK';
+                        final departmentLabel = department ?? 'ENVIRONMENTAL SCIENCE';
 
                         Widget userDetails = Column(
                           crossAxisAlignment: isVertical
@@ -135,7 +143,7 @@ class IdentityCard extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              username,
+                              fullname ?? username,
                               textAlign: isVertical
                                   ? TextAlign.center
                                   : TextAlign.start,
@@ -144,6 +152,19 @@ class IdentityCard extends StatelessWidget {
                                 color: colorScheme.onSurface,
                               ),
                             ),
+                            if (fullname != null) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                'Employee ID: $username',
+                                textAlign: isVertical
+                                    ? TextAlign.center
+                                    : TextAlign.start,
+                                style: textTheme.bodyMedium?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 4),
                             Text(
                               statusLabel,
@@ -174,6 +195,12 @@ class IdentityCard extends StatelessWidget {
                                   Icons.apartment,
                                   departmentLabel,
                                 ),
+                                if (designation != null && designation!.isNotEmpty)
+                                  _buildCompactInfoChip(
+                                    context,
+                                    Icons.work,
+                                    designation!,
+                                  ),
                               ],
                             ),
                           ],
