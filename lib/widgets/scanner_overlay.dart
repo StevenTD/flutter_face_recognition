@@ -6,6 +6,7 @@ class ScannerOverlay extends StatelessWidget {
   final bool awaitingBlink;
   final bool blinkDetected;
   final bool isTooFar;
+  final bool isOutsideCropArea;
   final bool isMirrored;
 
   const ScannerOverlay({
@@ -15,6 +16,7 @@ class ScannerOverlay extends StatelessWidget {
     this.awaitingBlink = false,
     this.blinkDetected = false,
     this.isTooFar = false,
+    this.isOutsideCropArea = false,
     this.isMirrored = true,
   });
 
@@ -22,7 +24,7 @@ class ScannerOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     if (box == null) return const SizedBox.shrink();
 
-    final Color borderColor = isTooFar
+    final Color borderColor = (isTooFar || isOutsideCropArea)
         ? Colors.redAccent
         : awaitingBlink
             ? Colors.amber.shade400
@@ -73,7 +75,7 @@ class ScannerOverlay extends StatelessWidget {
   }
 
   Widget _buildInsideBoxContent(BuildContext context) {
-    if (isTooFar) {
+    if (isTooFar || isOutsideCropArea) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         decoration: BoxDecoration(
@@ -81,7 +83,7 @@ class ScannerOverlay extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
         ),
         child: Text(
-          "MOVE CLOSER",
+          isTooFar ? "MOVE CLOSER" : "CENTER FACE",
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 color: Colors.redAccent,
                 fontWeight: FontWeight.bold,

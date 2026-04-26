@@ -32,9 +32,16 @@ class Landmark {
 }
 
 class FaceMeshService {
-  Function(List<Landmark>)? onResults;
+  static final FaceMeshService _instance = FaceMeshService._internal();
 
-  FaceMeshService() {
+  factory FaceMeshService() {
+    return _instance;
+  }
+
+  Function(List<Landmark>)? onResults;
+  bool _isInitialized = false;
+
+  FaceMeshService._internal() {
     onFaceMeshResults = allowInterop((String resultsJson) {
       if (onResults != null) {
         final List<dynamic> multiFaceLandmarks = json.decode(resultsJson);
@@ -52,8 +59,10 @@ class FaceMeshService {
   }
 
   Future<void> initialize() async {
+    if (_isInitialized) return;
     try {
       await promiseToFuture(initFaceMesh());
+      _isInitialized = true;
     } catch (e) {
       print("Error initializing FaceMesh engine: $e");
     }

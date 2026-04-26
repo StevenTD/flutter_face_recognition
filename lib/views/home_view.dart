@@ -9,6 +9,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:image/image.dart' as img;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,6 +17,7 @@ import '../services/api_service.dart';
 import '../services/face_mesh_service.dart';
 import '../widgets/identity_card.dart';
 import '../widgets/scanner_overlay.dart';
+import 'registration_view.dart';
 
 class HomeView extends StatefulWidget {
   final List<CameraDescription> cameras;
@@ -40,6 +42,7 @@ class _HomeViewState extends State<HomeView> {
   bool isAdmin = false;
   bool isProcessing = false;
   bool isCameraPaused = false;
+  Uint8List? uploadingImageBytes;
   Map<String, dynamic>? loginData;
   String identityTitle = 'Verification Successful';
   String identityStatus = 'IDENTITY VERIFIED';
@@ -60,6 +63,7 @@ class _HomeViewState extends State<HomeView> {
   double ttsSpeechRate = 0.45;
 
   bool isTooFar = false;
+  bool isOutsideCropArea = false;
   DateTime? _lastMoveCloserPrompt;
   DateTime? _lastBlinkPrompt;
   bool isEngineInitializing = true;
@@ -77,6 +81,16 @@ class _HomeViewState extends State<HomeView> {
   int earConsecFrames = 0;
   bool _isDetecting = false;
 
+  void _setupFaceMeshListener() {
+    _faceMeshService.onResults = (landmarks) {
+      if (isCameraPaused || isProcessing || loginData != null) {
+        if (mounted) setState(() => currentBox = null);
+        return;
+      }
+      _handleDetection(landmarks);
+    };
+  }
+
   @override
   void initState() {
     super.initState();
@@ -86,13 +100,7 @@ class _HomeViewState extends State<HomeView> {
       if (mounted) setState(() => currentTime = DateTime.now());
     });
 
-    _faceMeshService.onResults = (landmarks) {
-      if (isCameraPaused || isProcessing || loginData != null) {
-        if (mounted) setState(() => currentBox = null);
-        return;
-      }
-      _handleDetection(landmarks);
-    };
+    _setupFaceMeshListener();
 
     Future.delayed(const Duration(seconds: 1), () async {
       await _faceMeshService.initialize();
@@ -307,6 +315,28 @@ class _HomeViewState extends State<HomeView> {
     }
   }
 
+  bool _isFaceInCropBox(Map<String, double> box) {
+    if (_controller == null) return false;
+    double ratio = _controller!.value.aspectRatio;
+    double minX = 0.0, maxX = 1.0, minY = 0.0, maxY = 1.0;
+
+    if (ratio >= 1.0) {
+      double normalizedWidth = 1.0 / ratio;
+      minX = 0.5 - (normalizedWidth / 2);
+      maxX = 0.5 + (normalizedWidth / 2);
+    } else {
+      double normalizedHeight = ratio;
+      minY = 0.5 - (normalizedHeight / 2);
+      maxY = 0.5 + (normalizedHeight / 2);
+    }
+    
+    // Allow a small 5% margin so it's not too strictly cutting off hair
+    return box['x']! >= (minX - 0.05) &&
+           (box['x']! + box['width']!) <= (maxX + 0.05) &&
+           box['y']! >= (minY - 0.05) &&
+           (box['y']! + box['height']!) <= (maxY + 0.05);
+  }
+
   void _handleDetection(List<Landmark> landmarks) {
     if (landmarks.isEmpty) {
       _resetScannerState();
@@ -315,19 +345,23 @@ class _HomeViewState extends State<HomeView> {
 
     final box = _faceMeshService.getBoundingBox(landmarks);
     bool currentlyTooFar = box!['width']! < minFaceWidth;
+    bool currentlyOutside = !_isFaceInCropBox(box);
 
     if (mounted) {
       setState(() {
         currentBox = box;
         isTooFar = currentlyTooFar;
+        isOutsideCropArea = currentlyOutside;
       });
     }
 
-    if (isTooFar) {
+    if (isTooFar || isOutsideCropArea) {
       // Pause any active timers if user moved away
       _timer?.cancel();
       countdown = null;
-      _maybePromptMoveCloser();
+      if (isTooFar) {
+        _maybePromptMoveCloser();
+      }
       return;
     }
 
@@ -406,18 +440,42 @@ class _HomeViewState extends State<HomeView> {
       await Future.delayed(const Duration(milliseconds: 300));
 
       final XFile image = await _controller!.takePicture();
-      final Uint8List bytes = await image.readAsBytes();
+      final Uint8List originalBytes = await image.readAsBytes();
 
-      final response = await _apiService.login(bytes);
+      Uint8List bytesToUpload = originalBytes;
+      try {
+        final decodedImage = img.decodeImage(originalBytes);
+        if (decodedImage != null) {
+          // Crop to largest possible center square
+          int size = min(decodedImage.width, decodedImage.height);
+          int x = (decodedImage.width - size) ~/ 2;
+          int y = (decodedImage.height - size) ~/ 2;
+          
+          final cropped = img.copyCrop(decodedImage, x: x, y: y, width: size, height: size);
+          bytesToUpload = img.encodeJpg(cropped, quality: 85);
+        }
+      } catch (e) {
+        debugPrint("Image crop failed: $e");
+      }
+
+      if (mounted) {
+        setState(() {
+          uploadingImageBytes = bytesToUpload;
+        });
+      }
+
+      final response = await _apiService.login(bytesToUpload);
 
       if (response['match_status'] == true) {
         await _playTone(_successTone, volume: 0.85);
-        _speak('Verification successful. Thank you, ${response['employee_name'] ?? response['user']}.');
+        _speak(
+          'Verification successful. Thank you, ${response['employee_name'] ?? response['user']}.',
+        );
         if (mounted) {
           setState(() {
             loginData = {
               'username': response['user'],
-              'imageBytes': bytes,
+              'imageBytes': bytesToUpload,
               'timestamp': DateTime.now(),
               'fullname': response['employee_name'],
               'department': response['department'],
@@ -440,7 +498,7 @@ class _HomeViewState extends State<HomeView> {
             // Add to session history
             _recentVerifications.insert(0, {
               'name': response['employee_name'] ?? response['user'],
-              'image': bytes,
+              'image': bytesToUpload,
               'time': DateFormat('hh:mm a').format(DateTime.now()),
             });
             if (_recentVerifications.length > 5) {
@@ -455,6 +513,7 @@ class _HomeViewState extends State<HomeView> {
               loginData = null;
               isProcessing = false;
               blinkDetected = false;
+              uploadingImageBytes = null;
             });
           }
         });
@@ -464,7 +523,7 @@ class _HomeViewState extends State<HomeView> {
           setState(() {
             loginData = {
               'username': response['user'] ?? 'Unknown',
-              'imageBytes': bytes,
+              'imageBytes': bytesToUpload,
               'timestamp': DateTime.now(),
               'fullname': response['employee_name'],
               'department': response['department'],
@@ -498,6 +557,7 @@ class _HomeViewState extends State<HomeView> {
               loginData = null;
               isProcessing = false;
               blinkDetected = false;
+              uploadingImageBytes = null;
             });
           }
         });
@@ -509,6 +569,7 @@ class _HomeViewState extends State<HomeView> {
           setState(() {
             isProcessing = false;
             blinkDetected = false;
+            uploadingImageBytes = null;
           });
         }
       }
@@ -518,6 +579,7 @@ class _HomeViewState extends State<HomeView> {
         setState(() {
           isProcessing = false;
           blinkDetected = false;
+          uploadingImageBytes = null;
         });
       }
     }
@@ -857,12 +919,30 @@ class _HomeViewState extends State<HomeView> {
                     fit: StackFit.expand,
                     children: [
                       CameraPreview(_controller!),
+                      Center(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final boxSize = min(constraints.maxWidth, constraints.maxHeight);
+                            return Container(
+                              width: boxSize,
+                              height: boxSize,
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.3),
+                                  width: 2,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
                       ScannerOverlay(
                         box: currentBox,
                         countdown: countdown,
                         awaitingBlink: awaitingBlink,
                         blinkDetected: blinkDetected,
                         isTooFar: isTooFar,
+                        isOutsideCropArea: isOutsideCropArea,
                       ),
                     ],
                   ),
@@ -913,9 +993,49 @@ class _HomeViewState extends State<HomeView> {
               ),
             if (isProcessing && loginData == null)
               Container(
-                color: Colors.black45,
-                child: const Center(
-                  child: CircularProgressIndicator(strokeWidth: 6),
+                color: Colors.black87,
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (uploadingImageBytes != null) ...[
+                        Container(
+                          width: 140,
+                          height: 140,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Theme.of(context).colorScheme.primary,
+                              width: 4,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Theme.of(context).colorScheme.primary.withOpacity(0.4),
+                                blurRadius: 20,
+                              ),
+                            ],
+                            image: DecorationImage(
+                              image: MemoryImage(uploadingImageBytes!),
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                      ],
+                      CircularProgressIndicator(
+                        strokeWidth: 4,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        "Processing & Uploading...",
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
           ],
@@ -940,7 +1060,14 @@ class _HomeViewState extends State<HomeView> {
             label: const Text("Hardware Settings"),
           ),
           FilledButton.tonalIcon(
-            onPressed: _register,
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => RegistrationView(cameras: widget.cameras),
+              ),
+            ).then((_) {
+              _setupFaceMeshListener();
+            }),
             icon: const Icon(Icons.person_add),
             label: const Text("Register User"),
           ),
@@ -1008,56 +1135,6 @@ class _HomeViewState extends State<HomeView> {
       }
     } catch (e) {
       Fluttertoast.showToast(msg: "Logout failed: $e");
-    }
-  }
-
-  void _register() async {
-    final TextEditingController nameController = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text("Register New User"),
-        content: TextField(
-          controller: nameController,
-          decoration: const InputDecoration(hintText: "Enter user name"),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text("Cancel"),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              String name = nameController.text.trim();
-              if (name.isEmpty) {
-                Fluttertoast.showToast(msg: "Please enter a name");
-                return;
-              }
-              Navigator.pop(context);
-              _performRegistration(name);
-            },
-            child: const Text("Register"),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _performRegistration(String name) async {
-    if (mounted) setState(() => isProcessing = true);
-    try {
-      final XFile image = await _controller!.takePicture();
-      final Uint8List bytes = await image.readAsBytes();
-      final response = await _apiService.register(name, bytes);
-      if (response['registration_status'] == 200) {
-        Fluttertoast.showToast(msg: "User registered successfully!");
-      } else {
-        Fluttertoast.showToast(msg: response['error'] ?? "Registration failed");
-      }
-    } catch (e) {
-      Fluttertoast.showToast(msg: "Error: $e");
-    } finally {
-      if (mounted) setState(() => isProcessing = false);
     }
   }
 
